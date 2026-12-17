@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Your [Melli](https://github.com/strhwste/melli) AI pool on the dashboard: which machines are ready, what is running right now, tokens, savings, power cost and the last requests.
+Your [Melli](https://github.com/strhwste/melli) AI pool on the dashboard: which services and machines are ready, what is running right now, tokens and trends, savings, power cost. You choose which parts you want to see.
 
 [![Open this repository in the Marketplace of your Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=strhwste&repository=ha-melli-card&category=plugin)
 
@@ -38,35 +38,55 @@ Copy `dist/melli-card.js` into `config/www/`. Then add `/local/melli-card.js` as
 
 ## Options
 
-Everything can be set in the card's form. In YAML:
+The card is made of blocks. In the card's form you tick what you want to see; everything is on at first. In YAML, set a block to `false` to leave it out:
 
 ```yaml
 type: custom:melli-card
+flow: false
+chart_week: false
 ```
 
-| Option | Default | Meaning |
+| Block | What it shows |
+| --- | --- |
+| `tokens` | Tokens and requests today |
+| `hero` | Tokens as one big number on top (off: an ordinary tile) |
+| `trends` | Arrows: more or less than yesterday at the same time of day |
+| `services` | LLM, speech-to-text, text-to-speech, images, Hermes: ready, on demand or off |
+| `live` | Which app is asking which model on which machine right now |
+| `flow` | Apps → Melli → machines, with moving dots while a request runs |
+| `chart_day` | Tokens per hour today, yesterday in grey behind |
+| `chart_week` | Tokens per day, last 14 days |
+| `apps` | Which apps used the most tokens today |
+| `costs` | Savings today and over 30 days, power cost today |
+| `speed` | Tokens per second and how soon an answer starts |
+| `local` | Share of requests answered at home |
+| `machines` | One dot per machine, tap for the list |
+| `wake` | Wake-up button for sleeping machines in that list |
+| `history` | The last requests, folded |
+
+| Other option | Default | Meaning |
 | --- | --- | --- |
-| `mode` | `auto` | `auto` (by width), `compact` or `expanded` |
-| `machines` | `true` | List each machine (expanded layout only) |
-| `costs` | `true` | Show savings and power cost |
-| `history` | `true` | Show the last requests, folded |
+| `mode` | `auto` | `auto` (by width), `compact` or `expanded`. Compact leaves out flow, charts and tiles. |
 | `max_requests` | `10` | Number of last requests, 1 to 15 |
 | `entity` | – | Only if the card does not find Melli: the `binary_sensor` “Online” of the device “Melli” |
 
-## What it shows
+## What it means
 
 | On the card | Meaning |
 | --- | --- |
 | ● **ready** | An AI server answers on this machine |
 | ○ **on, no AI** | The machine is on, but LM Studio, Ollama etc. are not running |
 | ○ grey, **off** | The machine is not in the network |
+| **on demand** | Not running, but Melli starts it with the first request |
 | **Limited** | No machine is ready, or LiteLLM reports an error |
 | **Saved** | What the same tokens would have cost with your comparison models on OpenRouter, minus your electricity. You choose the comparison models in Melli under *Statistik → Modelle*. |
 | **only 82% with a price** | The remaining tokens have no comparison model and are not counted |
 
 ## Privacy
 
-The card only reads entities from Home Assistant. It never talks to Melli directly, and there is no key in the browser. Melli never sends the contents of requests. The list of last requests does show **which app asked when** to everyone who can see the dashboard. `history: false` hides it on the card; the data stays readable on the entity “Letzte Anfrage” in Home Assistant.
+The card only reads entities from Home Assistant. It never talks to Melli directly, and there is no key in the browser. The only thing it switches is the wake-up switch Melli creates in Home Assistant. Melli never sends the contents of requests.
+
+The blocks `live`, `flow`, `apps` and `history` do show **which app asked when** to everyone who can see the dashboard. Untick them to hide that on the card; the data stays readable on Melli's entities in Home Assistant.
 
 ## Theming
 

@@ -32,15 +32,21 @@
   const now = Date.now(), ts = (min) => Math.round(now / 1000) - min * 60;
   const EN = { Arbeitszimmer: "Office PC", Wohnzimmer: "Living room", Sprachassistent: "Voice assistant", "Coding-Agent": "Coding agent" };
   const n = (s) => (new URLSearchParams(location.search).get("lang") === "en" ? EN[s] ?? s : s);
-  const M = (name, state, loaded = [], running = 0, paused = false) => ({ name: n(name), state, status: state === "ready" ? "online" : "offline", loaded, running, paused });
+  const M = (name, state, loaded = [], running = 0, paused = false) => ({ name: n(name), state, status: state === "ready" ? "online" : "offline", loaded, running, paused, wake: state === "off" });
   const rows = (o = {}) => ({
     online: ["binary_sensor.melli_online", "on"],
-    devices_online: ["sensor.melli_rechner_online", "2", { devices: o.devices ?? [M("Arbeitszimmer", "ready", ["qwen/qwen4-35b-a3b"], o.running ?? 1), M("Wohnzimmer", "ready", ["gemma-4-e4b"]), M("Server", "on"), M("Tablet", "on", [], 0, true), M("Notebook", "off")] }],
-    running: ["sensor.melli_laufende_anfragen", String(o.running ?? 1)],
+    devices_online: ["sensor.melli_rechner_online", "2", { devices: o.devices ?? [M("Arbeitszimmer", "ready", ["qwen/qwen4-35b-a3b"], o.running ?? 1), M("Wohnzimmer", "ready", ["gemma-4-e4b"]), M("Server", "on"), M("Tablet", "on", [], 0, true), M("Notebook", "off"), M("Gaming-PC", "off")] }],
+    running: ["sensor.melli_laufende_anfragen", String(o.running ?? 1), { live: (o.running ?? 1) ? [{ app: n("Coding-Agent"), model: "qwen/qwen4-35b-a3b", device: n("Arbeitszimmer"), since: Math.round(now / 1000) - 12 }] : [] }],
+    speed: ["sensor.melli_tempo_heute", "41", { ttft_ms: 810 }],
+    services: ["sensor.melli_dienste_bereit", "1", { services: { llm: "ready", stt: "on_demand", tts: "off" } }],
     req_per_min: ["sensor.melli_anfragen_pro_minute", "3"],
-    tokens_today: ["sensor.melli_tokens_heute", "434652", { calls: 48 }],
-    saved_today: ["sensor.melli_ersparnis_heute", "1.84", { unit_of_measurement: "€", priced_pct: 100 }],
-    saved_30d: ["sensor.melli_ersparnis_30_tage", "68.7", { unit_of_measurement: "€", priced_pct: 82.4 }],
+    tokens_today: ["sensor.melli_tokens_heute", "434652", { calls: 48, hour: 14, yesterday_same_time: 353400,
+      hours: [0, 0, 0, 0, 0, 0, 4, 18, 42, 31, 95, 63, 98, 61, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0].map((v) => v * 1000),
+      hours_yesterday: [2, 0, 0, 0, 0, 0, 9, 14, 30, 48, 60, 61, 64, 50, 30, 52, 61, 40, 22, 35, 48, 30, 12, 6].map((v) => v * 1000),
+      days: [96, 14, 350, 170, 220, 440, 460, 520, 5, 1, 4, 830, 674, 435].map((v) => v * 1000),
+      apps: [{ name: n("Coding-Agent"), tokens: 309000 }, { name: "Hermes", tokens: 78000 }, { name: "Chat", tokens: 34652 }, { name: n("Sprachassistent"), tokens: 13000 }] }],
+    saved_today: ["sensor.melli_ersparnis_heute", "1.84", { unit_of_measurement: "€", priced_pct: 100, yesterday_same_time: 1.39 }],
+    saved_30d: ["sensor.melli_ersparnis_30_tage", "68.7", { unit_of_measurement: "€", priced_pct: 100 }],
     energy_cost_today: ["sensor.melli_energiekosten_heute", "0.29", { unit_of_measurement: "€", energy_complete: true }],
     local_pct: ["sensor.melli_anteil_lokal_heute", "97.9"],
     last_request: ["sensor.melli_letzte_anfrage", "83062", { recent: [
@@ -58,20 +64,20 @@
       states[id] = { entity_id: id, state, last_changed: new Date(now - 72e5).toISOString(), attributes: { melli_key: key, ...attrs } };
       if (o.offline) Object.assign(states[id], key === "online" ? { state: "off" } : { state: "unavailable", attributes: {} });
     }
-    return { states, language: o.lang ?? "de" };
+    return { states, language: o.lang ?? "de", callService: async () => {} };
   };
-  const SHOTS = [["wide", {}, {}, true], ["half", { mode: "compact" }, { running: 0 }], ["half", { mode: "compact" }, { offline: true }],
-    ["wide", { history: false }, { running: 0, devices: [M("Server", "on"), M("Notebook", "off")] }]];
-  const query = new URLSearchParams(location.search), only = query.get("theme"), lang = query.get("lang") ?? "de";
+  const SHOTS = [["wide", {}, {}, 0], ["wide", { flow: false, chart_day: false, chart_week: false, apps: false, hero: false }, { running: 0 }, 1],
+    ["half", { mode: "compact" }, {}], ["half", { mode: "compact" }, { offline: true }]];
+  const query = new URLSearchParams(location.search), one = query.has("one"), only = query.get("theme"), lang = query.get("lang") ?? "de";
   for (const [theme, title] of [["light", "Hell"], ["dark", "Dunkel"], ["dieter", "dieter"]]) {
     if (only && only !== theme) continue;
     const sec = document.createElement("section"); sec.className = theme;
-    sec.innerHTML = `<h2>${title}</h2><div class="grid"></div>`; document.body.append(sec);
-    for (const [cls, config, o, open] of SHOTS) {
+    sec.innerHTML = `${one ? "" : `<h2>${title}</h2>`}<div class="grid"></div>`; document.body.append(sec);
+    for (const [cls, config, o, open] of one ? SHOTS.slice(0, 1) : SHOTS) {
       const box = document.createElement("div"); box.className = cls;
       const el = document.createElement("melli-card"); el.setConfig({ type: "custom:melli-card", ...config }); el.hass = hass({ ...o, lang });
       box.append(el); sec.lastChild.append(box);
-      if (open) el.updateComplete.then(() => el.shadowRoot.querySelector(".last").click());
+      if (open) el.updateComplete.then(() => el.shadowRoot.querySelectorAll(".fold")[open - 1].click());
     }
   }
   });

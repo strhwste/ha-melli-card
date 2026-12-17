@@ -19,11 +19,12 @@ export interface HassLike {
   states: Record<string, StateObject | undefined>;
   language?: string;
   locale?: { language?: string };
+  callService?: (domain: string, service: string, data?: Record<string, unknown>) => Promise<unknown>;
 }
 
 export const KEYS = [
   "online", "devices_online", "running", "req_per_min", "tokens_today", "saved_today", "saved_30d",
-  "energy_cost_today", "local_pct", "last_request", "litellm", "version", "hermes",
+  "energy_cost_today", "local_pct", "speed", "services", "last_request", "litellm", "version", "hermes",
 ] as const;
 export type Key = (typeof KEYS)[number];
 export type EntityMap = Partial<Record<Key, string>>;
@@ -35,6 +36,29 @@ export interface Machine {
   running: number;
   paused: boolean;
   loaded: string[];
+  /** Melli kann ihn wecken (Wake-on-LAN oder Steckdose). */
+  wake: boolean;
+}
+export interface LiveItem {
+  app: string;
+  model: string;
+  device: string;
+  since: number;
+  external: boolean;
+}
+export type ServiceState = "ready" | "on_demand" | "off";
+export const SERVICES = ["llm", "stt", "tts", "image"] as const;
+export type Service = (typeof SERVICES)[number];
+export interface History {
+  hour: number;
+  hours: number[];
+  hoursYesterday: number[];
+  days: number[];
+}
+export interface Trend {
+  /** Veränderung gegenüber gestern um dieselbe Uhrzeit: Prozent bei Tokens, Betrag bei Geld. */
+  delta: number;
+  dir: "up" | "down" | "same";
 }
 export interface RequestItem {
   ts: number;
@@ -68,6 +92,14 @@ export interface PoolView {
   localPct: number | null;
   hermes: boolean | null;
   recent: RequestItem[];
+  live: LiveItem[];
+  services: Array<{ key: Service; state: ServiceState }>;
+  history: History | null;
+  apps: Array<{ name: string; tokens: number }>;
+  tokensTrend: Trend | null;
+  savedTrend: Trend | null;
+  tps: number | null;
+  ttft: number | null;
 }
 
 const DOMAINS = /^(binary_)?sensor\./;
@@ -128,6 +160,7 @@ export function parseMachines(raw: unknown): Machine[] {
         running: Number(m["running"]) || 0,
         paused: m["paused"] === true,
         loaded: Array.isArray(m["loaded"]) ? m["loaded"].filter((x): x is string => typeof x === "string") : [],
+        wake: m["wake"] === true,
       };
     })
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
@@ -152,6 +185,47 @@ export function parseRecent(raw: unknown, max: number): RequestItem[] {
     }));
 }
 
+export function parseLive(raw: unknown): LiveItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+    .map((r) => ({ app: text(r["app"]), model: text(r["model"]), device: text(r["device"]), since: (Number(r["since"]) || 0) * 1000, external: r["external"] === true }));
+}
+
+function numbers(raw: unknown, length: number): number[] | null {
+  return Array.isArray(raw) && raw.length === length ? raw.map((v) => Math.max(0, Number(v) || 0)) : null;
+}
+
+function parseHistory(a: Record<string, unknown> | undefined): History | null {
+  const hours = numbers(a?.["hours"], 24);
+  const hoursYesterday = numbers(a?.["hours_yesterday"], 24);
+  const days = numbers(a?.["days"], 14);
+  if (!hours || !hoursYesterday || !days) return null;
+  const hour = Number(a?.["hour"]);
+  return { hour: hour >= 0 && hour < 24 ? hour : 23, hours, hoursYesterday, days };
+}
+
+/** Ohne Vergleichswert von gestern gibt es keinen Pfeil, statt „unendlich viel mehr“. */
+export function percentTrend(now: number | null, before: number | null): Trend | null {
+  if (now == null || !before || before <= 0) return null;
+  const delta = Math.round((100 * (now - before)) / before);
+  return { delta, dir: delta > 0 ? "up" : delta < 0 ? "down" : "same" };
+}
+
+export function amountTrend(now: number | null, before: number | null): Trend | null {
+  if (now == null || before == null) return null;
+  const delta = Math.round(100 * (now - before)) / 100;
+  return { delta, dir: delta > 0 ? "up" : delta < 0 ? "down" : "same" };
+}
+
+/** Schalter „Aufwecken“ je Rechner: Melli schreibt den Rechnernamen an die Entity. */
+export function findWakeSwitch(hass: HassLike, machine: string): string | null {
+  for (const [id, so] of Object.entries(hass.states)) {
+    if (id.startsWith("switch.") && so?.attributes?.["melli_key"] === "wake" && so.attributes["machine"] === machine) return id;
+  }
+  return null;
+}
+
 function money(so: StateObject | undefined): Money | null {
   if (!so || so.state === "unavailable") return null;
   return { value: num(so), unit: text(so.attributes?.["unit_of_measurement"]) || "€", pricedPct: attrNum(so, "priced_pct") };
@@ -168,6 +242,16 @@ export function readPool(hass: HassLike, map: EntityMap, maxRequests: number): P
   const version = get("version");
   const hermes = get("hermes");
   const hasValues = isOn && !isMissing(devices);
+  const tokensSo = get("tokens_today");
+  const tokens = num(tokensSo);
+  const savedSo = get("saved_today");
+  const svc = (get("services")?.attributes?.["services"] ?? {}) as Record<string, unknown>;
+  const live = isOn ? parseLive(get("running")?.attributes?.["live"]) : [];
+  // „running“ der Rechner kommt nur alle 30 s, „live“ alle 2 s: die Live-Liste hat Vorrang, sobald es sie gibt.
+  if (Array.isArray(get("running")?.attributes?.["live"])) {
+    for (const m of machines) m.running = live.filter((l) => l.device === m.name).length;
+    machines.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  }
 
   let status: PoolStatus = "ready";
   let reason: PoolView["reason"] = null;
@@ -184,14 +268,24 @@ export function readPool(hass: HassLike, map: EntityMap, maxRequests: number): P
     version: isMissing(version) ? null : (version?.state ?? null),
     machines,
     running: num(get("running")) ?? machines.reduce((n, m) => n + m.running, 0),
-    tokens: num(get("tokens_today")),
-    calls: attrNum(get("tokens_today"), "calls"),
-    savedToday: money(get("saved_today")),
+    tokens,
+    calls: attrNum(tokensSo, "calls"),
+    savedToday: money(savedSo),
     saved30d: money(get("saved_30d")),
     energyToday: energy && { ...energy, complete: get("energy_cost_today")?.attributes?.["energy_complete"] !== false },
     localPct: num(get("local_pct")),
     hermes: isMissing(hermes) ? null : hermes?.state === "on",
     recent: parseRecent(get("last_request")?.attributes?.["recent"], maxRequests),
+    live,
+    services: SERVICES.filter((k) => ["ready", "on_demand", "off"].includes(String(svc[k]))).map((key) => ({ key, state: svc[key] as ServiceState })),
+    history: parseHistory(tokensSo?.attributes),
+    apps: (Array.isArray(tokensSo?.attributes?.["apps"]) ? (tokensSo?.attributes?.["apps"] as Array<Record<string, unknown>>) : [])
+      .filter((a) => !!a && Number(a["tokens"]) > 0)
+      .map((a) => ({ name: text(a["name"]), tokens: Number(a["tokens"]) })),
+    tokensTrend: percentTrend(tokens, attrNum(tokensSo, "yesterday_same_time")),
+    savedTrend: amountTrend(num(savedSo), attrNum(savedSo, "yesterday_same_time")),
+    tps: num(get("speed")),
+    ttft: attrNum(get("speed"), "ttft_ms"),
   };
 }
 

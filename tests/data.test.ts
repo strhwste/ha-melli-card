@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, clock, compact, findEntities, formatMoney, formatPct, mapStillValid, parseMachines, parseRecent, readPool, KEYS } from "../src/data";
+import { ago, amountTrend, clock, compact, findEntities, findWakeSwitch, formatMoney, formatPct, mapStillValid, parseMachines, parseRecent, percentTrend, readPool, KEYS } from "../src/data";
 import { makeHass, NOW, offlineHass } from "./fixture";
 
 const view = (h = makeHass()) => readPool(h, findEntities(h), 10);
@@ -54,6 +54,35 @@ describe("Pool lesen", () => {
   });
   it("unbekannte Ersparnis ist nicht 0", () => {
     expect(view(makeHass({ saved_today: { state: "unknown" } })).savedToday?.value).toBeNull();
+  });
+  it("liest Verlauf, Apps, Dienste, Tempo und Live-Anfragen", () => {
+    const p = view();
+    expect(p.history).toMatchObject({ hour: 14 });
+    expect(p.history?.days).toHaveLength(14);
+    expect(p.apps.map((a) => a.name)).toEqual(["Coding-Agent", "Hermes", "Chat", ""]);
+    expect(p.services).toEqual([{ key: "llm", state: "ready" }, { key: "stt", state: "on_demand" }, { key: "tts", state: "off" }]);
+    expect([p.tps, p.ttft]).toEqual([41.3, 812]);
+    expect(p.live).toMatchObject([{ app: "Coding-Agent", device: "Arbeitszimmer", since: NOW - 12_000 }]);
+  });
+  it("Live-Liste geht vor der älteren Zahl am Rechner", () => {
+    const p = view(makeHass({ running: { state: "0", attributes: { melli_key: "running", live: [] } } }));
+    expect(p.machines.every((m) => m.running === 0)).toBe(true);
+  });
+  it("Trends: Vergleich mit gestern, ohne gestern kein Pfeil", () => {
+    expect(view().tokensTrend).toEqual({ delta: 23, dir: "up" });
+    expect(view().savedTrend).toEqual({ delta: 0.45, dir: "up" });
+    expect(percentTrend(50, 100)).toEqual({ delta: -50, dir: "down" });
+    expect(percentTrend(100, 100)?.dir).toBe("same");
+    expect([percentTrend(5, 0), percentTrend(5, null), percentTrend(null, 5), amountTrend(1, null)]).toEqual([null, null, null, null]);
+    expect(amountTrend(-0.2, 0.1)).toEqual({ delta: -0.3, dir: "down" });
+  });
+  it("findet den Aufwecken-Schalter am Rechnernamen", () => {
+    expect(findWakeSwitch(makeHass(), "Notebook")).toBe("switch.notebook_aufwecken");
+    expect(findWakeSwitch(makeHass(), "Server")).toBeNull();
+  });
+  it("älteres Melli ohne Verlauf: Teile fehlen, nichts bricht", () => {
+    const p = view(makeHass({ tokens_today: { attributes: { melli_key: "tokens_today", calls: 3, hours: [1, 2] } }, services: null, speed: null }));
+    expect(p).toMatchObject({ history: null, apps: [], services: [], tps: null, tokensTrend: null, calls: 3 });
   });
   it("hält kaputte Attribute aus", () => {
     expect(parseMachines("x")).toEqual([]);
