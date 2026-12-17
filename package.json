@@ -1,0 +1,26 @@
+{
+  "name": "ha-melli-card",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Status card for a Melli AI pool in Home Assistant (Lovelace custom card)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:release": "node scripts/build.mjs --minify",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests scripts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lit": "^3.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "eslint": "^9.15.0",
+    "jsdom": "^25.0.0",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.15.0",
+    "vitest": "^2.1.0"
+  }
+}
