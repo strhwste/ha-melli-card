@@ -16,7 +16,7 @@ Zeigt deinen KI-Pool aus [Melli](https://github.com/strhwste/melli) auf dem Dash
 
 - Home Assistant **2026.12** oder neuer
 - Einen MQTT-Server (Broker) und die MQTT-Integration in Home Assistant
-- Melli mit den Pool-Werten für Home Assistant (nach Version 0.1.9)
+- Melli mit den Änderungen aus [PR #29](https://github.com/strhwste/melli/pull/29) (neuer als Version 0.1.9). Mit einem älteren Melli bittet die Karte um ein Update.
 
 ## Einrichten
 
